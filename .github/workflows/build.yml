@@ -1,0 +1,133 @@
+name: Build Matrix Browser (Arch/CachyOS)
+
+on:
+  push:
+    branches: [ matrix/dev ]
+  pull_request:
+    branches: [ matrix/dev ]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Matrix version override'
+        required: false
+        default: ''
+
+env:
+  PACKAGE_NAME: matrix-browser
+  REPO_OWNER: pongb12
+  REPO_NAME: MyBrow.Matrix
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # NOTE: Full Firefox/Gecko build requires significant RAM (>=8GB recommended).
+    # GitHub Actions public runners provide 2-core / 7GB RAM. Build may be slow
+    # or OOM-killed. For reliable builds, use a self-hosted CachyOS/Arch runner
+    # with >=16GB RAM and label it: self-hosted, Linux, X64, cachyos
+    timeout-minutes: 360
+
+    steps:
+      - name: Check out Matrix source (full history)
+        uses: actions/checkout@v4
+        with:
+          ref: matrix/dev
+          fetch-depth: 0   # preserve full upstream commit history
+
+      - name: Set up swap (help mitigate low RAM on public runners)
+        run: |
+          sudo fallocate -l 8G /swapfile || sudo dd if=/dev/zero of=/swapfile bs=1M count=8192
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon /swapfile
+          free -h
+
+      - name: Install build dependencies (Arch-compatible packages via apt equivalents)
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y \
+            build-essential clang lld llvm python3 python3-pip nodejs npm \
+            git unzip zip pkg-config libgtk-3-dev libdbus-1-dev libx11-dev \
+            libxt-dev libxcomposite-dev libxdamage-dev libxfixes-dev libxrandr-dev \
+            libffi-dev libssl-dev libasound2-dev libpulse-dev libnotify-dev \
+            libnss3-dev libnspr4-dev libevent-dev libvpx-dev libopus-dev \
+            libavcodec-dev libavformat-dev libswscale-dev libavutil-dev \
+            nasm autoconf2.13 libtool mercurial bzip2 libbz2-dev \
+            libzstd-dev libz-dev libpng-dev libjpeg-dev libfreetype6-dev \
+            libfontconfig1-dev libcairo2-dev libpango1.0-dev libgl1-mesa-dev \
+            libvulkan-dev libdbus-glib-1-dev libxcb1-dev \
+            libxcb-util0-dev libxcb-image0-dev libxcb-keysyms1-dev \
+            libxcb-render-util0-dev libxcb-wm0-dev cargo rustc
+
+      - name: Install Rust stable (match Firefox toolchain)
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+
+      - name: Set up Python virtualenv for mach
+        run: |
+          python3 -m venv venv
+          echo "$PWD/venv/bin" >> $GITHUB_PATH
+          pip install --upgrade pip
+          pip install mozbuild mercurial
+
+      - name: Download Firefox base source (upstream Gecko)
+        id: ff-download
+        run: |
+          FIREFOX_VERSION="161.0.1"
+          curl -qfL "https://archive.mozilla.org/pub/firefox/releases/${FIREFOX_VERSION}/source/firefox-${FIREFOX_VERSION}.source.tar.xz" \
+            -o firefox-source.tar.xz
+          tar -xf firefox-source.tar.xz
+          echo "ff_dir=firefox-${FIREFOX_VERSION}" >> $GITHUB_OUTPUT
+
+      - name: Copy Matrix overlay into Firefox tree
+        run: |
+          cp -R ./* "${{ steps.ff-download.outputs.ff_dir }}/"
+          cd "${{ steps.ff-download.outputs.ff_dir }}"
+          ls -la
+
+      - name: Apply Matrix/LibreWolf patches
+        working-directory: "${{ steps.ff-download.outputs.ff_dir }}"
+        run: |
+          sh scripts/patch.sh 161.0.1 1
+
+      - name: Build Matrix Browser
+        working-directory: "${{ steps.ff-download.outputs.ff_dir }}"
+        env:
+          MOZ_BUILD_DATE: ${{ github.run_attempt }}
+        run: |
+          ./mach build
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrix-browser-build
+          path: |
+            ${{ steps.ff-download.outputs.ff_dir }}/obj-*/dist/
+          retention-days: 7
+
+  # Optional: packaging job could build PKGBUILD on Arch/CachyOS self-hosted runner
+  package:
+    needs: build
+    runs-on: self-hosted
+    if: github.repository_owner == 'pongb12' && github.ref == 'refs/heads/matrix/dev'
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          ref: matrix/dev
+
+      - name: Build PKGBUILD (makepkg)
+        run: |
+          cd packaging
+          makepkg -si --noconfirm
+
+      - name: Publish package to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: matrix-${{ env.PACKAGE_NAME }}-${{ github.run_number }}
+          name: "Matrix Browser ${{ github.run_number }}"
+          body: "Built from matrix/dev on ${{ github.ref }}"
+          files: packaging/*.pkg.tar.zst
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,0 +1,89 @@
+# Maintainer: Matrix Project <matrix@pongb12.github.io>
+# Contributor: LibreWolf community (original PKGBUILD)
+pkgname=matrix-browser
+pkgver=161.0.1
+pkgrel=1
+pkgdesc="Privacy-conscious, resource-aware desktop browser for Linux (Firefox/Gecko lineage). Matrix is a source-level fork of LibreWolf."
+arch=('x86_64')
+url="https://github.com/pongb12/MyBrow.Matrix"
+license=('MPL-2.0' 'GPL-3.0-only' 'LGPL-2.1-only')
+depends=(
+  'gtk3' 'libxt' 'libx11' 'libxcomposite' 'libxdamage' 'libxfixes'
+  'libxrandr' 'dbus-glib' 'ffmpeg' 'opus' 'libvpx' 'sqlite' 'nss'
+  'nspr' 'libevent' 'libnotify' 'hicolor-icon-theme' 'libvpx'
+  'opus' 'snappy' 'libvpx' 'zlib' 'bzip2' 'zstd' 'libpng' 'libjpeg-turbo'
+  'freetype2' 'fontconfig' 'cairo' 'pango' 'glib2' 'gcc-libs'
+  'glibc' 'libxcb' 'xcb-util' 'xcb-util-image' 'xcb-util-keysyms'
+  'xcb-util-renderutil' 'xcb-util-wm' 'alsa-lib' 'pulseaudio'
+  'jack' 'pipewire' 'libpulse' 'libgl' 'vulkan-icd-loader'
+  'rust' 'clang' 'llvm' 'lld' 'nasm' 'wireless_tools'
+)
+makedepends=(
+  'git' 'unzip' 'zip' 'pkgconf' 'python' 'nodejs' 'npm'
+  'autoconf2.13' 'llvm' 'lld' 'clang' 'rust' 'cargo' 'nasm'
+  'gcc' 'g++' 'make' 'libtool' 'patch'
+)
+optdepends=(
+  'networkmanager: NetworkManager integration'
+  'pipewire: WebRTC screen sharing'
+  'libnotify: Desktop notifications'
+)
+options=('!lto' '!debug' '!strip')
+source=(
+  "matrix-browser::git+https://github.com/pongb12/MyBrow.Matrix.git#branch=matrix/dev"
+)
+sha256sums=('SKIP')
+
+# Firefox ESR/base version tracked by LibreWolf overlay
+_FIREFOX_VERSION="161.0.1"
+_FIREFOX_SOURCE_URL="https://archive.mozilla.org/pub/firefox/releases/${_FIREFOX_VERSION}/source/firefox-${_FIREFOX_VERSION}.source.tar.xz"
+
+prepare() {
+  cd "${srcdir}/matrix-browser"
+
+  # Download Firefox base source (upstream Gecko)
+  msg2 "Downloading Firefox base source..."
+  curl -qfL "${_FIREFOX_SOURCE_URL}" -o firefox-source.tar.xz
+  tar -xf firefox-source.tar.xz
+
+  # Copy LibreWolf/Matrix overlay into Firefox source tree
+  cp -R . "${srcdir}/firefox-${_FIREFOX_VERSION}/"
+
+  cd "${srcdir}/firefox-${_FIREFOX_VERSION}"
+
+  # Apply Matrix/LibreWolf patches
+  sh scripts/patch.sh "${pkgver}" "${pkgrel}"
+}
+
+build() {
+  cd "${srcdir}/firefox-${_FIREFOX_VERSION}"
+
+  # Set MOZ_BUILD_DATE for reproducible builds
+  export MOZ_BUILD_DATE=$(date -u +%Y%m%d)
+
+  # Build with mozconfig from overlay
+  ./mach build
+}
+
+package() {
+  cd "${srcdir}/firefox-${_FIREFOX_VERSION}"
+
+  DESTDIR="${pkgdir}" ./mach install
+
+  # Desktop entry (from Matrix packaging/)
+  install -Dm644 "${srcdir}/matrix-browser/packaging/matrix-browser.desktop" \
+    "${pkgdir}/usr/share/applications/matrix-browser.desktop"
+
+  # Icons (from Matrix branding overlay)
+  install -Dm644 themes/browser/branding/matrix/default128.png \
+    "${pkgdir}/usr/share/icons/hicolor/128x128/apps/matrix-browser.png"
+  install -Dm644 themes/browser/branding/matrix/default16.png \
+    "${pkgdir}/usr/share/icons/hicolor/16x16/apps/matrix-browser.png"
+  install -Dm644 themes/browser/branding/matrix/default32.png \
+    "${pkgdir}/usr/share/icons/hicolor/32x32/apps/matrix-browser.png"
+  install -Dm644 themes/browser/branding/matrix/default48.png \
+    "${pkgdir}/usr/share/icons/hicolor/48x48/apps/matrix-browser.png"
+
+  # License
+  install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

@@ -1,0 +1,21 @@
+[Desktop Entry]
+Name=Matrix Browser
+GenericName=Web Browser
+Comment=Privacy-conscious, resource-aware web browser for Linux
+Exec=matrix-browser %u
+Icon=matrix-browser
+Terminal=false
+Type=Application
+Categories=Network;WebBrowser;Internet;
+MimeType=text/html;text/xml;application/xhtml+xml;application/vnd.mozilla.xul+xml;text/mml;x-scheme-handler/http;x-scheme-handler/https;
+StartupNotify=true
+StartupWMClass=matrix-browser
+Actions=new-window;new-private-window;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=matrix-browser --new-window
+
+[Desktop Action new-private-window]
+Name=New Private Window
+Exec=matrix-browser --private-window
